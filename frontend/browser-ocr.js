@@ -80,23 +80,38 @@
     return null;
   }
 
-  function parseWeightGrams(rawText, allowUnitlessDecimal = false) {
+  function parseWeightGrams(rawText, allowUnitlessDecimal = false, hintCount = null) {
     if (!rawText) return null;
     const text = String(rawText).toLowerCase().replace(/,/g, ".").replace(/\s+/g, "");
-    const m = text.match(/(\d+(?:\.\d+)?)(кг|kg|kr|kг|k0|к0|г|g|к|k)(?:\b|$)/);
+    const m = text.match(/(\d+)(?:\.(\d+))?(кг|kg|kr|kг|k0|к0|г|g|к|k)(?:\b|$)/);
     if (m) {
-      const num = parseFloat(m[1]);
-      if (!Number.isFinite(num) || num <= 0) return null;
-      const unit = m[2];
+      const intPart = parseInt(m[1], 10);
+      const fracStr = m[2];
+      const unit = m[3];
       const isKg = ["кг", "kg", "kr", "kг", "k0", "к0", "к", "k"].includes(unit);
-      const grams = Math.round(isKg ? num * 1000 : num);
+      if (isKg) {
+        let grams = intPart * 1000;
+        if (fracStr) {
+          // Explicit rule: "11,4" => 11 kg + 400 g = 11400 g
+          grams += Math.round(parseFloat(`0.${fracStr}`) * 1000);
+        } else if (hintCount && intPart >= 10) {
+          // Recover missed comma if e.g. "11,4" was read as "114" when count is ~57
+          const shiftedGrams = Math.floor(intPart / 10) * 1000 + (intPart % 10) * 100;
+          if (Math.round(shiftedGrams / WEIGHT_PER_GIFT_G) === hintCount) {
+            grams = shiftedGrams;
+          }
+        }
+        return grams >= 100 ? grams : null;
+      }
+      const grams = fracStr ? Math.round(parseFloat(`${intPart}.${fracStr}`)) : intPart;
       return grams >= 100 ? grams : null;
     }
     if (allowUnitlessDecimal) {
-      const md = text.match(/(\d+\.\d{1,2})/);
+      const md = text.match(/(\d+)\.(\d{1,2})/);
       if (md) {
-        const num = parseFloat(md[1]);
-        const grams = Math.round(num * 1000);
+        const intPart = parseInt(md[1], 10);
+        const fracVal = parseFloat(`0.${md[2]}`);
+        const grams = intPart * 1000 + Math.round(fracVal * 1000);
         const expected = Math.round(grams / WEIGHT_PER_GIFT_G);
         if (expected >= 1 && Math.abs(grams - expected * WEIGHT_PER_GIFT_G) <= 25) {
           return grams;
@@ -345,7 +360,7 @@
     return std < 8.5;
   }
 
-  function makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, modeOrThreshold) {
+  function makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, modeOrThreshold, crisp = false) {
     const scale = Math.max(rw, rh) < 140 ? 4.0 : 2.8;
     const pad = 18;
     const cw = Math.max(1, Math.round(rw * scale));
@@ -357,8 +372,8 @@
     const ctx = out.getContext("2d", { willReadFrequently: true });
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, out.width, out.height);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
+    ctx.imageSmoothingEnabled = !crisp;
+    if (!crisp) ctx.imageSmoothingQuality = "high";
     ctx.drawImage(srcCanvas, rx, ry, rw, rh, pad, pad, cw, ch);
 
     const imgData = ctx.getImageData(pad, pad, cw, ch);
@@ -486,6 +501,7 @@
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
+      tessedit_char_whitelist: "0123456789xX×",
     });
 
     const candidates = [];
@@ -495,18 +511,18 @@
       const rw = Math.max(8, Math.round(box.w * (1 - xFrac)));
       const rh = Math.max(8, Math.round(box.h * yFrac));
 
-      for (const pass of ["gray_inv", 190, 145]) {
-        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass);
+      for (const [pass, crisp] of [["gray_inv", false], [190, false], [145, false], ["gray_inv", true]]) {
+        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
         const conf = (res?.data?.confidence || 0) / 100;
         const parsed = parseCountToken(text);
         if (parsed) {
           candidates.push({ ...parsed, conf });
-          if (parsed.hasX && conf >= 0.82) break;
+          if (parsed.hasX && conf >= 0.85) break;
         }
       }
-      if (candidates.some((c) => c.hasX && c.conf >= 0.82)) break;
+      if (candidates.some((c) => c.hasX && c.conf >= 0.85)) break;
     }
 
     if (!candidates.length) return { count: null, conf: 0, uncertain: true };
@@ -531,7 +547,7 @@
     return { count: bestVal, conf: Math.round(conf * 1000) / 1000, uncertain: conf < 0.60 };
   }
 
-  async function readSlotWeight(worker, srcCanvas, box) {
+  async function readSlotWeight(worker, srcCanvas, box, hintCount = null) {
     const aspect = box.w / Math.max(1, box.h);
     let yStart = 0.68;
     let widthFracs = [0.64, 0.74, 0.84];
@@ -549,15 +565,16 @@
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
+      tessedit_char_whitelist: "0123456789.,kgr ",
     });
 
     for (const wf of widthFracs) {
       const rw = Math.max(8, Math.round(box.w * wf));
-      for (const pass of ["gray_inv", 175, 135]) {
-        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass);
+      for (const [pass, crisp] of [["gray_inv", false], [175, false], [135, false], ["gray_inv", true]]) {
+        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
-        const wg = parseWeightGrams(text, true);
+        const wg = parseWeightGrams(text, true, hintCount);
         if (wg !== null) return wg;
       }
     }
@@ -583,7 +600,7 @@
       }
 
       const ocr = await readSlotCount(worker, srcCanvas, box);
-      const detectedWeight = await readSlotWeight(worker, srcCanvas, box);
+      const detectedWeight = await readSlotWeight(worker, srcCanvas, box, ocr.count);
       const cls = classifySlotFromCanvas(srcCanvas, box);
 
       const reasons = [];

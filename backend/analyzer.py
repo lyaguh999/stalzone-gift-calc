@@ -226,19 +226,30 @@ def _parse_count_token(raw_text: str) -> Optional[Tuple[int, bool]]:
 
 
 def _parse_weight_grams(raw_text: str) -> Optional[int]:
-    """Parses weight text such as '800 г', '5,2kr', '12,6 kr', '11,2k0' into grams."""
+    """
+    Parses weight text such as '800 г', '5,2kr', '11,4 кг' into grams.
+    When decimal comma/dot is present in kg (e.g. '11,4'), the integer part is kg (11000 g)
+    and the fractional digit is hundreds of grams (4 -> 400 g => 11400 g).
+    """
     if not raw_text:
         return None
     text = raw_text.lower().replace(",", ".")
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(кг|kg|kr|kг|k0|к0|г|g|к|k)(?:\b|$)", text)
+    m = re.search(r"(\d+)(?:\.(\d+))?\s*(кг|kg|kr|kг|k0|к0|г|g|к|k)(?:\b|$)", text)
     if not m:
         return None
-    num = float(m.group(1))
-    unit = m.group(2)
+    int_part = int(m.group(1))
+    frac_str = m.group(2)
+    unit = m.group(3)
     if unit in ("кг", "kg", "kr", "kг", "k0", "к0", "к", "k"):
-        grams = int(round(num * 1000))
+        grams = int_part * 1000
+        if frac_str:
+            # '11,4' -> 4 * 100 = 400g; '11,40' -> 400g
+            frac_val = float(f"0.{frac_str}")
+            grams += int(round(frac_val * 1000))
     else:
-        grams = int(round(num))
+        grams = int_part
+        if frac_str:
+            grams = int(round(float(f"{int_part}.{frac_str}")))
     return grams if grams >= 100 else None
 
 
