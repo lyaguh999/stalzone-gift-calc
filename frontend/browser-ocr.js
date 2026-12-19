@@ -507,9 +507,9 @@
     const candidates = [];
     for (const xFrac of xFracs) {
       const rx = Math.round(box.x + box.w * xFrac);
-      const ry = Math.round(box.y);
-      const rw = Math.max(8, Math.round(box.w * (1 - xFrac)));
-      const rh = Math.max(8, Math.round(box.h * yFrac));
+      const ry = Math.round(box.y) + 2;
+      const rw = Math.max(8, Math.round(box.w * (1 - xFrac)) - 3);
+      const rh = Math.max(8, Math.round(box.h * yFrac) - 2);
 
       for (const [pass, crisp] of [["gray_inv", false], [190, false], [145, false], ["gray_inv", true]]) {
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
@@ -519,10 +519,10 @@
         const parsed = parseCountToken(text);
         if (parsed) {
           candidates.push({ ...parsed, conf });
-          if (parsed.hasX && conf >= 0.85) break;
+          if (parsed.hasX && conf >= 0.88) break;
         }
       }
-      if (candidates.some((c) => c.hasX && c.conf >= 0.85)) break;
+      if (candidates.some((c) => c.hasX && c.conf >= 0.88)) break;
     }
 
     if (!candidates.length) return { count: null, conf: 0, uncertain: true };
@@ -560,25 +560,39 @@
     }
 
     const ry = Math.round(box.y + box.h * yStart);
-    const rh = Math.max(8, Math.round(box.h * (1 - yStart)));
-    const rx = Math.round(box.x);
+    const rh = Math.max(8, Math.round(box.h * (1 - yStart)) - 3);
+    const rx = Math.round(box.x) + 3;
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
       tessedit_char_whitelist: "0123456789.,kgr ",
     });
 
+    const weightScores = new Map();
     for (const wf of widthFracs) {
-      const rw = Math.max(8, Math.round(box.w * wf));
+      const rw = Math.max(8, Math.round(box.w * wf) - 3);
       for (const [pass, crisp] of [["gray_inv", false], [175, false], [135, false], ["gray_inv", true]]) {
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
+        const conf = Math.max(0.2, (res?.data?.confidence || 0) / 100);
         const wg = parseWeightGrams(text, true, hintCount);
-        if (wg !== null) return wg;
+        if (wg !== null) {
+          weightScores.set(wg, (weightScores.get(wg) || 0) + conf);
+        }
       }
     }
-    return null;
+
+    if (!weightScores.size) return null;
+    let bestWg = null;
+    let bestScore = -1;
+    for (const [wg, sc] of weightScores.entries()) {
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestWg = wg;
+      }
+    }
+    return bestWg;
   }
 
   async function analyzeImage(file, onStatus) {
