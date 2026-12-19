@@ -209,12 +209,12 @@
     }
 
     const minCell = Math.max(36, Math.round(Math.min(W, H) * 0.08));
-    const xLines = pickPeaks(colDarkFrac, 0.35, minCell);
-    const yLines = pickPeaks(rowDarkFrac, 0.35, minCell);
+    const xLines = pickPeaks(colDarkFrac, 0.25, minCell);
+    const yLines = pickPeaks(rowDarkFrac, 0.25, minCell);
 
-    // Filter to regular grid spacing if we have >= 3 lines
+    // Filter to regular grid spacing and ensure edge cells up to 0 and W/H are included
     function normalizeGridLines(lines, limit) {
-      if (lines.length < 2) return null;
+      if (!lines.length) return null;
       const diffs = [];
       for (let i = 1; i < lines.length; i++) {
         const d = lines[i] - lines[i - 1];
@@ -222,21 +222,23 @@
       }
       if (!diffs.length) return null;
       diffs.sort((a, b) => a - b);
-      // Base 1x1 cell size is the smaller cluster (e.g. 25th percentile)
       const base = diffs[Math.floor(diffs.length * 0.25)];
       if (base < minCell) return null;
 
-      // Keep lines aligned with base step, and subdivide 2x spans
-      const out = [lines[0]];
-      for (let i = 1; i < lines.length; i++) {
-        const gap = lines[i] - out[out.length - 1];
-        if (gap >= base * 0.78 && gap <= base * 1.25) {
-          out.push(lines[i]);
+      const withEdges = [...lines];
+      if (withEdges[0] > base * 0.60) withEdges.unshift(0);
+      if (limit - withEdges[withEdges.length - 1] > base * 0.60) withEdges.push(limit);
+
+      const out = [withEdges[0]];
+      for (let i = 1; i < withEdges.length; i++) {
+        const gap = withEdges[i] - out[out.length - 1];
+        if (gap >= base * 0.72 && gap <= base * 1.30) {
+          out.push(withEdges[i]);
         } else if (gap > base * 1.65 && gap <= base * 2.45) {
           out.push(Math.round(out[out.length - 1] + gap / 2));
-          out.push(lines[i]);
-        } else if (gap > base * 1.25) {
-          out.push(lines[i]);
+          out.push(withEdges[i]);
+        } else if (gap > base * 1.30) {
+          out.push(withEdges[i]);
         }
       }
       return out.length >= 2 ? out : null;
@@ -268,9 +270,9 @@
           const v = lum[y * W + xx];
           if (v < minL) minL = v;
         }
-        if (minL < 22) borderPx++;
+        if (minL < 28) borderPx++;
       }
-      return borderPx / len >= 0.70;
+      return borderPx / len >= 0.65;
     }
 
     function hasHorizontalBorder(c, r) {
@@ -287,12 +289,12 @@
           const v = lum[yy * W + x];
           if (v < minL) minL = v;
         }
-        if (minL < 22) borderPx++;
+        if (minL < 28) borderPx++;
       }
-      return borderPx / len >= 0.70;
+      return borderPx / len >= 0.65;
     }
 
-    // Flood-fill / merge connected cells without internal borders into slots
+    // Flood-fill / merge connected cells without internal borders into slots (max 2x2)
     const visited = Array.from({ length: rows }, () => new Uint8Array(cols));
     const slots = [];
 
@@ -300,15 +302,13 @@
       for (let c = 0; c < cols; c++) {
         if (visited[r][c]) continue;
 
-        // Expand width (max 2 cells) if no vertical border
         let cEnd = c;
-        while (cEnd + 1 < cols && !visited[r][cEnd + 1] && !hasVerticalBorder(cEnd, r) && cEnd - c < 2) {
+        while (cEnd + 1 < cols && !visited[r][cEnd + 1] && !hasVerticalBorder(cEnd, r) && cEnd - c < 1) {
           cEnd++;
         }
 
-        // Expand height (max 2 cells) if no horizontal border across all columns c..cEnd
         let rEnd = r;
-        while (rEnd + 1 < rows && rEnd - r < 2) {
+        while (rEnd + 1 < rows && rEnd - r < 1) {
           let canMergeRow = true;
           for (let cc = c; cc <= cEnd; cc++) {
             if (visited[rEnd + 1][cc] || hasHorizontalBorder(cc, rEnd)) {
