@@ -14,6 +14,7 @@
     previewContainer: document.getElementById("preview-container"),
     previewImg: document.getElementById("preview-img"),
     analyzeOverlay: document.getElementById("analyze-overlay"),
+    analyzeStatusText: document.getElementById("analyze-status-text"),
     analysisBanner: document.getElementById("analysis-banner"),
     resetCountsBtn: document.getElementById("reset-counts-btn"),
     slotsSection: document.getElementById("slots-section"),
@@ -260,11 +261,11 @@
   async function checkBackendHealth() {
     const base = getApiBase();
     els.backendPill.className = "status-pill status-checking";
-    els.backendStatusText.textContent = "Проверка OCR-сервера…";
+    els.backendStatusText.textContent = "Проверка OCR-движка…";
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
+      const timer = setTimeout(() => controller.abort(), 2000);
       const res = await fetch(`${base}/api/health`, { signal: controller.signal });
       clearTimeout(timer);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -278,8 +279,38 @@
           : "Локальный OCR онлайн";
     } catch {
       backendOnline = false;
-      els.backendPill.className = "status-pill status-offline";
-      els.backendStatusText.textContent = "OCR не подключён (ручной режим)";
+      els.backendPill.className = "status-pill status-online";
+      els.backendStatusText.textContent = "OCR в браузере (онлайн)";
+    }
+  }
+
+  function applyAnalysisResult(data) {
+    detectedSlots = Array.isArray(data.slots) ? data.slots : [];
+
+    for (const cat of CATEGORIES) {
+      const val = data.counts?.[cat] ?? 0;
+      els.qtys[cat].value = String(val);
+    }
+    recalculateTotals();
+    renderSlots();
+
+    const engineNote = data.engine === "browser-tesseract" ? " (в браузере)" : "";
+
+    if (data.slots_detected === 0) {
+      showBanner(
+        "Слоты с подарками не найдены. Попробуйте вставить более чёткий фрагмент инвентаря или введите количество вручную.",
+        "warn"
+      );
+    } else if (data.needs_review_count > 0) {
+      showBanner(
+        `Распознано слотов: ${data.slots_detected}${engineNote} (всего ${data.total_gifts} шт.). Подсвечено для проверки: ${data.needs_review_count}.`,
+        "warn"
+      );
+    } else {
+      showBanner(
+        `Успешно распознано слотов: ${data.slots_detected}${engineNote} • Всего подарков: ${data.total_gifts} шт. (${data.total_weight_kg} кг).`,
+        "ok"
+      );
     }
   }
 
@@ -299,60 +330,55 @@
     els.clearScreenshotBtn.classList.remove("hidden");
     hideBanner();
 
+    if (els.analyzeStatusText) {
+      els.analyzeStatusText.textContent = "Распознавание слотов и чисел…";
+    }
     els.analyzeOverlay.classList.remove("hidden");
 
-    const formData = new FormData();
-    formData.append("file", file, file.name || "screenshot.png");
-
     try {
-      const res = await fetch(`${getApiBase()}/api/analyze`, {
-        method: "POST",
-        body: formData,
-      });
+      let data = null;
 
-      if (!res.ok) {
-        let detail = `Ошибка сервера (${res.status})`;
+      if (backendOnline) {
         try {
-          const errJson = await res.json();
-          if (errJson.detail) detail = errJson.detail;
+          const formData = new FormData();
+          formData.append("file", file, file.name || "screenshot.png");
+          const res = await fetch(`${getApiBase()}/api/analyze`, {
+            method: "POST",
+            body: formData,
+          });
+          if (!res.ok) {
+            let detail = `Ошибка сервера (${res.status})`;
+            try {
+              const errJson = await res.json();
+              if (errJson.detail) detail = errJson.detail;
+            } catch {
+              // ignore
+            }
+            throw new Error(detail);
+          }
+          data = await res.json();
         } catch {
-          // ignore
+          // Fallback to browser OCR if backend became unreachable
+          backendOnline = false;
+          els.backendPill.className = "status-pill status-online";
+          els.backendStatusText.textContent = "OCR в браузере (онлайн)";
         }
-        throw new Error(detail);
       }
 
-      const data = await res.json();
-      detectedSlots = Array.isArray(data.slots) ? data.slots : [];
-
-      for (const cat of CATEGORIES) {
-        const val = data.counts?.[cat] ?? 0;
-        els.qtys[cat].value = String(val);
+      if (!data) {
+        if (!window.BrowserGiftOCR) {
+          throw new Error("Модуль браузерного OCR не загрузился.");
+        }
+        data = await window.BrowserGiftOCR.analyzeImage(file, (statusMsg) => {
+          if (els.analyzeStatusText) {
+            els.analyzeStatusText.textContent = statusMsg;
+          }
+        });
       }
-      recalculateTotals();
-      renderSlots();
 
-      if (data.slots_detected === 0) {
-        showBanner(
-          "Слоты с подарками не найдены. Попробуйте вставить более чёткий фрагмент инвентаря или введите количество вручную.",
-          "warn"
-        );
-      } else if (data.needs_review_count > 0) {
-        showBanner(
-          `Распознано слотов: ${data.slots_detected} (всего ${data.total_gifts} шт.). Подсвечено для проверки: ${data.needs_review_count}.`,
-          "warn"
-        );
-      } else {
-        showBanner(
-          `Успешно распознано слотов: ${data.slots_detected} • Всего подарков: ${data.total_gifts} шт. (${data.total_weight_kg} кг).`,
-          "ok"
-        );
-      }
+      applyAnalysisResult(data);
     } catch (err) {
-      const msg =
-        err?.name === "TypeError" || !backendOnline
-          ? "Локальный OCR-сервер недоступен. Запустите start.bat (или укажите адрес сервера в настройках), либо введите количество вручную."
-          : err.message || "Не удалось распознать скриншот.";
-      showBanner(msg, "error");
+      showBanner(err?.message || "Не удалось распознать скриншот.", "error");
     } finally {
       els.analyzeOverlay.classList.add("hidden");
     }

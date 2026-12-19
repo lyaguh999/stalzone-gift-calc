@@ -34,8 +34,8 @@
               <button id="api-save-btn" type="button" class="btn btn-secondary btn-sm">Проверить</button>
             </div>
             <p class="api-hint">
-              На GitHub Pages работает только ручной режим. Для авто-распознавания запустите
-              <code>start.bat</code> локально (<code>http://127.0.0.1:8000</code>) или укажите URL вашего сервера.
+              По умолчанию распознавание работает прямо в браузере (Tesseract.js) у всех пользователей без сервера.
+              При желании можно подключить локальный <code>start.bat</code> (<code>http://127.0.0.1:8000</code>) для ещё более точного анализа.
             </p>
           </div>
         </details>
@@ -71,7 +71,7 @@
             <img id="preview-img" alt="Предпросмотр скриншота инвентаря" />
             <div id="analyze-overlay" class="analyze-overlay hidden">
               <div class="spinner"></div>
-              <span>Распознавание слотов и чисел…</span>
+              <span id="analyze-status-text">Распознавание слотов и чисел…</span>
             </div>
           </div>
         </div>
@@ -194,6 +194,7 @@
     </footer>
   </div>
 
+  <script src="browser-ocr.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
