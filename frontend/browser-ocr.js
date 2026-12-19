@@ -385,9 +385,9 @@
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       let v;
       if (modeOrThreshold === "white_iso") {
-        // Isolates pure white UI text while ignoring colored backgrounds (beige bag, red ribbon, yellow bow)
+        // Isolates white/anti-aliased UI text (lum >= 125) while ignoring colored bags/ribbons
         const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-        v = lum >= 160 && chroma <= 38 ? 0 : 255;
+        v = lum >= 125 && chroma <= 42 ? 0 : 255;
       } else if (modeOrThreshold === "gray_inv") {
         const stretched = Math.max(0, Math.min(255, (lum - 70) * 1.45));
         v = Math.round(255 - stretched);
@@ -517,7 +517,7 @@
       const rw = Math.max(8, Math.round(box.w * (1 - xFrac)) - 1);
       const rh = Math.max(8, Math.round(box.h * yFrac) - 1);
 
-      for (const [pass, crisp] of [["white_iso", false], ["gray_inv", false], [190, false], ["white_iso", true]]) {
+      for (const [pass, crisp] of [["white_iso", false], ["gray_inv", false], [135, false], ["white_iso", true]]) {
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
@@ -577,7 +577,7 @@
     const weightScores = new Map();
     for (const wf of widthFracs) {
       const rw = Math.max(8, Math.round(box.w * wf) - 1);
-      for (const [pass, crisp] of [["white_iso", false], ["gray_inv", false], [175, false], ["white_iso", true]]) {
+      for (const [pass, crisp] of [["white_iso", false], ["gray_inv", false], [125, false], ["white_iso", true]]) {
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
@@ -590,6 +590,14 @@
     }
 
     if (!weightScores.size) return null;
+    // If both e.g. 1200 (1,2) and 11200 (11,2) were seen, prefer the longer one (leading '1' is often dropped, rarely hallucinated)
+    for (const wgLong of weightScores.keys()) {
+      for (const wgShort of weightScores.keys()) {
+        if (wgLong > wgShort && String(wgLong).endsWith(String(wgShort))) {
+          weightScores.set(wgLong, weightScores.get(wgLong) + weightScores.get(wgShort));
+        }
+      }
+    }
     let bestWg = null;
     let bestScore = -1;
     for (const [wg, sc] of weightScores.entries()) {
