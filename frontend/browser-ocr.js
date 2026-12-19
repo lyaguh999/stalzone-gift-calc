@@ -332,9 +332,9 @@
     return std < 8.5;
   }
 
-  function makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold) {
-    const scale = Math.max(rw, rh) < 140 ? 3.5 : 2.5;
-    const pad = 16;
+  function makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, modeOrThreshold) {
+    const scale = Math.max(rw, rh) < 140 ? 4.0 : 2.8;
+    const pad = 18;
     const cw = Math.max(1, Math.round(rw * scale));
     const ch = Math.max(1, Math.round(rh * scale));
 
@@ -352,7 +352,14 @@
     const data = imgData.data;
     for (let i = 0; i < data.length; i += 4) {
       const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      const v = lum >= threshold ? 0 : 255;
+      let v;
+      if (modeOrThreshold === "gray_inv") {
+        // Contrast-stretched inverted grayscale: preserves anti-aliased edges and bright text on mid-tone bags
+        const stretched = Math.max(0, Math.min(255, (lum - 70) * 1.45));
+        v = Math.round(255 - stretched);
+      } else {
+        v = lum >= modeOrThreshold ? 0 : 255;
+      }
       data[i] = v;
       data[i + 1] = v;
       data[i + 2] = v;
@@ -461,14 +468,14 @@
 
   async function readSlotCount(worker, srcCanvas, box) {
     const aspect = box.w / Math.max(1, box.h);
-    let xFrac = 0.34;
-    let yFrac = 0.32;
-    if (aspect > 1.35) {
-      xFrac = 0.60;
-      yFrac = 0.36;
+    let xFrac = 0.36;
+    let yFrac = 0.26;
+    if (aspect >= 1.35) {
+      xFrac = 0.66;
+      yFrac = 0.28;
     } else if (box.w >= 100) {
-      xFrac = 0.58;
-      yFrac = 0.22;
+      xFrac = 0.64;
+      yFrac = 0.16;
     }
 
     const rx = Math.round(box.x + box.w * xFrac);
@@ -481,15 +488,15 @@
     });
 
     const candidates = [];
-    for (const threshold of [145, 125]) {
-      const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold);
+    for (const pass of ["gray_inv", 190, 145]) {
+      const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass);
       const res = await worker.recognize(crop);
       const text = (res?.data?.text || "").trim();
       const conf = (res?.data?.confidence || 0) / 100;
       const parsed = parseCountToken(text);
       if (parsed) {
         candidates.push({ ...parsed, conf });
-        if (parsed.hasX && conf >= 0.80) break;
+        if (parsed.hasX && conf >= 0.82) break;
       }
     }
 
@@ -516,10 +523,20 @@
   }
 
   async function readSlotWeight(worker, srcCanvas, box) {
-    const ry = Math.round(box.y + box.h * 0.66);
-    const rh = Math.max(8, Math.round(box.h * 0.34));
+    const aspect = box.w / Math.max(1, box.h);
+    let yStart = 0.68;
+    let widthFracs = [0.72, 0.84];
+    if (aspect >= 1.35) {
+      yStart = 0.70;
+      widthFracs = [0.55];
+    } else if (box.w >= 100) {
+      yStart = 0.80;
+      widthFracs = [0.55];
+    }
+
+    const ry = Math.round(box.y + box.h * yStart);
+    const rh = Math.max(8, Math.round(box.h * (1 - yStart)));
     const rx = Math.round(box.x);
-    const widthFracs = box.w < 95 ? [0.74, 0.86] : [0.78];
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
@@ -527,8 +544,8 @@
 
     for (const wf of widthFracs) {
       const rw = Math.max(8, Math.round(box.w * wf));
-      for (const threshold of [140, 118]) {
-        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold);
+      for (const pass of ["gray_inv", 175, 135]) {
+        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
         const wg = parseWeightGrams(text);
