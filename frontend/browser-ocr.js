@@ -405,14 +405,16 @@
         if (y < maskY && x >= maskX) continue;
         const idx = (y * cw + x) * 4;
         const { h, s, v } = rgbToHsv(data[idx], data[idx + 1], data[idx + 2]);
-        if (v < 0.26) continue;
+        if (v < 0.17) continue;
         fg++;
-        if ((h <= 22 || h >= 332) && s >= 0.30 && v >= 0.28) {
+        if ((h <= 18 || h >= 335) && s >= 0.35 && v >= 0.17) {
           red++;
         } else if (s <= 0.22 && v >= 0.33) {
           white++;
-        } else {
+        } else if (v >= 0.26) {
           other++;
+        } else {
+          fg--;
         }
       }
     }
@@ -422,7 +424,7 @@
     }
 
     const scores = {
-      huge: Math.min(1, (red / fg) * 2.2),
+      huge: Math.min(1, (red / fg) * 2.8),
       large: Math.min(1, (white / fg) * 2.0),
       other: Math.min(1, (other / fg) * 1.4),
     };
@@ -458,10 +460,21 @@
   }
 
   async function readSlotCount(worker, srcCanvas, box) {
-    const rx = Math.round(box.x + box.w * 0.28);
+    const aspect = box.w / Math.max(1, box.h);
+    let xFrac = 0.34;
+    let yFrac = 0.32;
+    if (aspect > 1.35) {
+      xFrac = 0.60;
+      yFrac = 0.36;
+    } else if (box.w >= 100) {
+      xFrac = 0.58;
+      yFrac = 0.22;
+    }
+
+    const rx = Math.round(box.x + box.w * xFrac);
     const ry = Math.round(box.y);
-    const rw = Math.max(8, Math.round(box.w * 0.72));
-    const rh = Math.max(8, Math.round(box.h * 0.34));
+    const rw = Math.max(8, Math.round(box.w * (1 - xFrac)));
+    const rh = Math.max(8, Math.round(box.h * yFrac));
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
@@ -503,21 +516,24 @@
   }
 
   async function readSlotWeight(worker, srcCanvas, box) {
-    const rx = Math.round(box.x);
     const ry = Math.round(box.y + box.h * 0.66);
-    const rw = Math.max(8, Math.round(box.w * 0.82));
     const rh = Math.max(8, Math.round(box.h * 0.34));
+    const rx = Math.round(box.x);
+    const widthFracs = box.w < 95 ? [0.74, 0.86] : [0.78];
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
     });
 
-    for (const threshold of [140, 120]) {
-      const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold);
-      const res = await worker.recognize(crop);
-      const text = (res?.data?.text || "").trim();
-      const wg = parseWeightGrams(text);
-      if (wg !== null) return wg;
+    for (const wf of widthFracs) {
+      const rw = Math.max(8, Math.round(box.w * wf));
+      for (const threshold of [140, 118]) {
+        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold);
+        const res = await worker.recognize(crop);
+        const text = (res?.data?.text || "").trim();
+        const wg = parseWeightGrams(text);
+        if (wg !== null) return wg;
+      }
     }
     return null;
   }
@@ -554,7 +570,10 @@
             finalCount = expected;
             reasons.push(`Число восстановлено по весу (${detectedWeight} г = ${expected} шт.)`);
           } else if (finalCount !== expected) {
-            if (String(expected).length > String(finalCount).length && String(expected).endsWith(String(finalCount))) {
+            if (
+              ocr.conf < 0.60 ||
+              (String(expected).length > String(finalCount).length && String(expected).endsWith(String(finalCount)))
+            ) {
               finalCount = expected;
             } else {
               reasons.push(`Расхождение OCR (${finalCount}) и веса (${detectedWeight} г = ${expected} шт.)`);
