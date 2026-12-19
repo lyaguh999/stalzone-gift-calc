@@ -80,17 +80,30 @@
     return null;
   }
 
-  function parseWeightGrams(rawText) {
+  function parseWeightGrams(rawText, allowUnitlessDecimal = false) {
     if (!rawText) return null;
     const text = String(rawText).toLowerCase().replace(/,/g, ".").replace(/\s+/g, "");
     const m = text.match(/(\d+(?:\.\d+)?)(кг|kg|kr|kг|k0|к0|г|g|к|k)(?:\b|$)/);
-    if (!m) return null;
-    const num = parseFloat(m[1]);
-    if (!Number.isFinite(num) || num <= 0) return null;
-    const unit = m[2];
-    const isKg = ["кг", "kg", "kr", "kг", "k0", "к0", "к", "k"].includes(unit);
-    const grams = Math.round(isKg ? num * 1000 : num);
-    return grams >= 100 ? grams : null;
+    if (m) {
+      const num = parseFloat(m[1]);
+      if (!Number.isFinite(num) || num <= 0) return null;
+      const unit = m[2];
+      const isKg = ["кг", "kg", "kr", "kг", "k0", "к0", "к", "k"].includes(unit);
+      const grams = Math.round(isKg ? num * 1000 : num);
+      return grams >= 100 ? grams : null;
+    }
+    if (allowUnitlessDecimal) {
+      const md = text.match(/(\d+\.\d{1,2})/);
+      if (md) {
+        const num = parseFloat(md[1]);
+        const grams = Math.round(num * 1000);
+        const expected = Math.round(grams / WEIGHT_PER_GIFT_G);
+        if (expected >= 1 && Math.abs(grams - expected * WEIGHT_PER_GIFT_G) <= 25) {
+          return grams;
+        }
+      }
+    }
+    return null;
   }
 
   function loadImageFromFile(file) {
@@ -468,36 +481,32 @@
 
   async function readSlotCount(worker, srcCanvas, box) {
     const aspect = box.w / Math.max(1, box.h);
-    let xFrac = 0.36;
-    let yFrac = 0.26;
-    if (aspect >= 1.35) {
-      xFrac = 0.66;
-      yFrac = 0.28;
-    } else if (box.w >= 100) {
-      xFrac = 0.64;
-      yFrac = 0.16;
-    }
-
-    const rx = Math.round(box.x + box.w * xFrac);
-    const ry = Math.round(box.y);
-    const rw = Math.max(8, Math.round(box.w * (1 - xFrac)));
-    const rh = Math.max(8, Math.round(box.h * yFrac));
+    const xFracs = aspect >= 1.35 ? [0.66] : box.w >= 100 ? [0.64] : [0.46, 0.34];
+    const yFrac = aspect >= 1.35 ? 0.28 : box.w >= 100 ? 0.16 : 0.26;
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
     });
 
     const candidates = [];
-    for (const pass of ["gray_inv", 190, 145]) {
-      const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass);
-      const res = await worker.recognize(crop);
-      const text = (res?.data?.text || "").trim();
-      const conf = (res?.data?.confidence || 0) / 100;
-      const parsed = parseCountToken(text);
-      if (parsed) {
-        candidates.push({ ...parsed, conf });
-        if (parsed.hasX && conf >= 0.82) break;
+    for (const xFrac of xFracs) {
+      const rx = Math.round(box.x + box.w * xFrac);
+      const ry = Math.round(box.y);
+      const rw = Math.max(8, Math.round(box.w * (1 - xFrac)));
+      const rh = Math.max(8, Math.round(box.h * yFrac));
+
+      for (const pass of ["gray_inv", 190, 145]) {
+        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass);
+        const res = await worker.recognize(crop);
+        const text = (res?.data?.text || "").trim();
+        const conf = (res?.data?.confidence || 0) / 100;
+        const parsed = parseCountToken(text);
+        if (parsed) {
+          candidates.push({ ...parsed, conf });
+          if (parsed.hasX && conf >= 0.82) break;
+        }
       }
+      if (candidates.some((c) => c.hasX && c.conf >= 0.82)) break;
     }
 
     if (!candidates.length) return { count: null, conf: 0, uncertain: true };
@@ -525,7 +534,7 @@
   async function readSlotWeight(worker, srcCanvas, box) {
     const aspect = box.w / Math.max(1, box.h);
     let yStart = 0.68;
-    let widthFracs = [0.72, 0.84];
+    let widthFracs = [0.64, 0.74, 0.84];
     if (aspect >= 1.35) {
       yStart = 0.70;
       widthFracs = [0.55];
@@ -548,7 +557,7 @@
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
-        const wg = parseWeightGrams(text);
+        const wg = parseWeightGrams(text, true);
         if (wg !== null) return wg;
       }
     }
