@@ -44,13 +44,8 @@
             if (!onStatus) return;
             if (m.status === "loading language traineddata" && typeof m.progress === "number") {
               onStatus(`Загрузка словаря OCR (${Math.round(m.progress * 100)}%)…`);
-            } else if (m.status === "recognizing text" && typeof m.progress === "number") {
-              onStatus(`Распознавание в браузере (${Math.round(m.progress * 100)}%)…`);
             }
           },
-        });
-        await worker.setParameters({
-          tessedit_pageseg_mode: window.Tesseract.PSM.SPARSE_TEXT,
         });
         return worker;
       })();
@@ -114,34 +109,257 @@
     });
   }
 
-  function buildPreprocessedCanvas(img, scale, mode) {
-    const w = Math.max(1, Math.round(img.naturalWidth * scale));
-    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  function imageToCanvas(img) {
     const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, 0, 0, w, h);
+    ctx.drawImage(img, 0, 0);
+    return canvas;
+  }
 
-    if (mode === "orig") return canvas;
+  /**
+   * Detects Stalzone inventory grid lines (1x1 base cells) and merges adjacent cells
+   * where no dividing border line exists (handling 2x1 and 2x2 gift slots accurately).
+   */
+  function detectSlotsFromCanvas(srcCanvas) {
+    const W = srcCanvas.width;
+    const H = srcCanvas.height;
+    const ctx = srcCanvas.getContext("2d", { willReadFrequently: true });
+    const imgData = ctx.getImageData(0, 0, W, H).data;
 
-    const imageData = ctx.getImageData(0, 0, w, h);
-    const data = imageData.data;
-    const threshold = mode === "inv_soft" ? 132 : 152;
+    // Compute luminance array
+    const lum = new Uint8Array(W * H);
+    for (let i = 0, p = 0; i < imgData.length; i += 4, p++) {
+      lum[p] = Math.round(0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2]);
+    }
 
+    // Find horizontal and vertical dark/bright grid separator lines.
+    // In Stalzone, grid separators are very dark (lum < 18) or light gray lines spanning significant length.
+    const colDarkFrac = new Float32Array(W);
+    for (let x = 0; x < W; x++) {
+      let dark = 0;
+      for (let y = 0; y < H; y++) {
+        if (lum[y * W + x] < 20) dark++;
+      }
+      colDarkFrac[x] = dark / H;
+    }
+
+    const rowDarkFrac = new Float32Array(H);
+    for (let y = 0; y < H; y++) {
+      let dark = 0;
+      for (let x = 0; x < W; x++) {
+        if (lum[y * W + x] < 20) dark++;
+      }
+      rowDarkFrac[y] = dark / W;
+    }
+
+    function pickPeaks(fracArr, minFrac, minGap) {
+      const peaks = [];
+      let i = 0;
+      while (i < fracArr.length) {
+        if (fracArr[i] >= minFrac) {
+          let bestIdx = i;
+          let bestVal = fracArr[i];
+          let j = i + 1;
+          while (j < fracArr.length && fracArr[j] >= minFrac * 0.8) {
+            if (fracArr[j] > bestVal) {
+              bestVal = fracArr[j];
+              bestIdx = j;
+            }
+            j++;
+          }
+          if (!peaks.length || bestIdx - peaks[peaks.length - 1] >= minGap) {
+            peaks.push(bestIdx);
+          }
+          i = j;
+        } else {
+          i++;
+        }
+      }
+      return peaks;
+    }
+
+    const minCell = Math.max(36, Math.round(Math.min(W, H) * 0.08));
+    const xLines = pickPeaks(colDarkFrac, 0.35, minCell);
+    const yLines = pickPeaks(rowDarkFrac, 0.35, minCell);
+
+    // Filter to regular grid spacing if we have >= 3 lines
+    function normalizeGridLines(lines, limit) {
+      if (lines.length < 2) return null;
+      const diffs = [];
+      for (let i = 1; i < lines.length; i++) {
+        const d = lines[i] - lines[i - 1];
+        if (d >= minCell && d <= limit * 0.65) diffs.push(d);
+      }
+      if (!diffs.length) return null;
+      diffs.sort((a, b) => a - b);
+      // Base 1x1 cell size is the smaller cluster (e.g. 25th percentile)
+      const base = diffs[Math.floor(diffs.length * 0.25)];
+      if (base < minCell) return null;
+
+      // Keep lines aligned with base step, and subdivide 2x spans
+      const out = [lines[0]];
+      for (let i = 1; i < lines.length; i++) {
+        const gap = lines[i] - out[out.length - 1];
+        if (gap >= base * 0.78 && gap <= base * 1.25) {
+          out.push(lines[i]);
+        } else if (gap > base * 1.65 && gap <= base * 2.45) {
+          out.push(Math.round(out[out.length - 1] + gap / 2));
+          out.push(lines[i]);
+        } else if (gap > base * 1.25) {
+          out.push(lines[i]);
+        }
+      }
+      return out.length >= 2 ? out : null;
+    }
+
+    const gx = normalizeGridLines(xLines, W);
+    const gy = normalizeGridLines(yLines, H);
+
+    if (!gx || !gy || gx.length < 2 || gy.length < 2) {
+      return [{ x: 0, y: 0, w: W, h: H }];
+    }
+
+    const cols = gx.length - 1;
+    const rows = gy.length - 1;
+
+    // Check if two horizontally adjacent cells have a dividing border line between them
+    function hasVerticalBorder(c, r) {
+      const bx = gx[c + 1];
+      const y1 = gy[r] + 6;
+      const y2 = gy[r + 1] - 6;
+      if (y2 <= y1) return true;
+      let borderPx = 0;
+      const len = y2 - y1;
+      for (let y = y1; y < y2; y++) {
+        // Check 3px band around bx for dark separator (< 22)
+        let minL = 255;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = Math.min(W - 1, Math.max(0, bx + dx));
+          const v = lum[y * W + xx];
+          if (v < minL) minL = v;
+        }
+        if (minL < 22) borderPx++;
+      }
+      return borderPx / len >= 0.70;
+    }
+
+    function hasHorizontalBorder(c, r) {
+      const by = gy[r + 1];
+      const x1 = gx[c] + 6;
+      const x2 = gx[c + 1] - 6;
+      if (x2 <= x1) return true;
+      let borderPx = 0;
+      const len = x2 - x1;
+      for (let x = x1; x < x2; x++) {
+        let minL = 255;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = Math.min(H - 1, Math.max(0, by + dy));
+          const v = lum[yy * W + x];
+          if (v < minL) minL = v;
+        }
+        if (minL < 22) borderPx++;
+      }
+      return borderPx / len >= 0.70;
+    }
+
+    // Flood-fill / merge connected cells without internal borders into slots
+    const visited = Array.from({ length: rows }, () => new Uint8Array(cols));
+    const slots = [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (visited[r][c]) continue;
+
+        // Expand width (max 2 cells) if no vertical border
+        let cEnd = c;
+        while (cEnd + 1 < cols && !visited[r][cEnd + 1] && !hasVerticalBorder(cEnd, r) && cEnd - c < 2) {
+          cEnd++;
+        }
+
+        // Expand height (max 2 cells) if no horizontal border across all columns c..cEnd
+        let rEnd = r;
+        while (rEnd + 1 < rows && rEnd - r < 2) {
+          let canMergeRow = true;
+          for (let cc = c; cc <= cEnd; cc++) {
+            if (visited[rEnd + 1][cc] || hasHorizontalBorder(cc, rEnd)) {
+              canMergeRow = false;
+              break;
+            }
+          }
+          if (!canMergeRow) break;
+          rEnd++;
+        }
+
+        for (let rr = r; rr <= rEnd; rr++) {
+          for (let cc = c; cc <= cEnd; cc++) {
+            visited[rr][cc] = 1;
+          }
+        }
+
+        const x = gx[c];
+        const y = gy[r];
+        const w = gx[cEnd + 1] - x;
+        const h = gy[rEnd + 1] - y;
+        if (w >= 28 && h >= 28) {
+          slots.push({ x, y, w, h });
+        }
+      }
+    }
+
+    return slots.length ? slots : [{ x: 0, y: 0, w: W, h: H }];
+  }
+
+  function isSlotEmpty(srcCanvas, box) {
+    const x1 = Math.max(0, Math.round(box.x + box.w * 0.2));
+    const y1 = Math.max(0, Math.round(box.y + box.h * 0.2));
+    const cw = Math.max(1, Math.round(box.w * 0.6));
+    const ch = Math.max(1, Math.round(box.h * 0.6));
+    const ctx = srcCanvas.getContext("2d", { willReadFrequently: true });
+    const data = ctx.getImageData(x1, y1, cw, ch).data;
+
+    let sum = 0;
+    let sumSq = 0;
+    const n = cw * ch;
     for (let i = 0; i < data.length; i += 4) {
       const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      // Invert bright UI text -> black text on pure white background
+      sum += lum;
+      sumSq += lum * lum;
+    }
+    const mean = sum / n;
+    const std = Math.sqrt(Math.max(0, sumSq / n - mean * mean));
+    return std < 8.5;
+  }
+
+  function makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold) {
+    const scale = Math.max(rw, rh) < 140 ? 3.5 : 2.5;
+    const pad = 16;
+    const cw = Math.max(1, Math.round(rw * scale));
+    const ch = Math.max(1, Math.round(rh * scale));
+
+    const out = document.createElement("canvas");
+    out.width = cw + pad * 2;
+    out.height = ch + pad * 2;
+    const ctx = out.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(srcCanvas, rx, ry, rw, rh, pad, pad, cw, ch);
+
+    const imgData = ctx.getImageData(pad, pad, cw, ch);
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       const v = lum >= threshold ? 0 : 255;
       data[i] = v;
       data[i + 1] = v;
       data[i + 2] = v;
       data[i + 3] = 255;
     }
-    ctx.putImageData(imageData, 0, 0);
-    return canvas;
+    ctx.putImageData(imgData, pad, pad);
+    return out;
   }
 
   function rgbToHsv(r, g, b) {
@@ -184,11 +402,9 @@
 
     for (let y = 0; y < ch; y++) {
       for (let x = 0; x < cw; x++) {
-        // Mask top-right Nx text corner
         if (y < maskY && x >= maskX) continue;
         const idx = (y * cw + x) * 4;
         const { h, s, v } = rgbToHsv(data[idx], data[idx + 1], data[idx + 2]);
-        // Skip dark inventory slot background
         if (v < 0.26) continue;
         fg++;
         if ((h <= 22 || h >= 332) && s >= 0.30 && v >= 0.28) {
@@ -241,203 +457,120 @@
     return thumb.toDataURL("image/png");
   }
 
-  function collectAnchors(words, scale) {
-    const nxAnchors = [];
-    const weightAnchors = [];
+  async function readSlotCount(worker, srcCanvas, box) {
+    const rx = Math.round(box.x + box.w * 0.28);
+    const ry = Math.round(box.y);
+    const rw = Math.max(8, Math.round(box.w * 0.72));
+    const rh = Math.max(8, Math.round(box.h * 0.34));
 
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i];
-      const text = (w.text || "").trim();
-      const conf = (w.confidence || 0) / 100;
-      const bbox = w.bbox || { x0: 0, y0: 0, x1: 0, y1: 0 };
-      const bx1 = bbox.x0 / scale;
-      const by1 = bbox.y0 / scale;
-      const bx2 = bbox.x1 / scale;
-      const by2 = bbox.y1 / scale;
+    await worker.setParameters({
+      tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
+    });
 
+    const candidates = [];
+    for (const threshold of [145, 125]) {
+      const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold);
+      const res = await worker.recognize(crop);
+      const text = (res?.data?.text || "").trim();
+      const conf = (res?.data?.confidence || 0) / 100;
       const parsed = parseCountToken(text);
-      if (parsed && parsed.hasX) {
-        nxAnchors.push({ bx1, by1, bx2, by2, count: parsed.count, conf });
-        continue;
-      }
-
-      // Check standalone weight token (e.g. "5,2kr", "35kg")
-      const wgSingle = parseWeightGrams(text);
-      if (wgSingle !== null) {
-        weightAnchors.push({ bx1, by1, bx2, by2, grams: wgSingle, conf });
-        continue;
-      }
-
-      // Check split weight pair (e.g. "12,6" + "kr")
-      if (i + 1 < words.length) {
-        const next = words[i + 1];
-        const nextText = (next.text || "").trim();
-        const combined = `${text}${nextText}`;
-        const wgPair = parseWeightGrams(combined);
-        if (wgPair !== null && Math.abs((next.bbox.y0 - bbox.y0) / scale) < 18) {
-          weightAnchors.push({
-            bx1,
-            by1,
-            bx2: next.bbox.x1 / scale,
-            by2: Math.max(by2, next.bbox.y1 / scale),
-            grams: wgPair,
-            conf: Math.min(conf, (next.confidence || 0) / 100),
-          });
-          i++;
-        }
+      if (parsed) {
+        candidates.push({ ...parsed, conf });
+        if (parsed.hasX && conf >= 0.80) break;
       }
     }
 
-    return { nxAnchors, weightAnchors };
+    if (!candidates.length) return { count: null, conf: 0, uncertain: true };
+
+    const scores = new Map();
+    const maxConf = new Map();
+    for (const c of candidates) {
+      const w = (c.hasX ? 1.6 : 0.7) * Math.max(c.conf, 0.2);
+      scores.set(c.count, (scores.get(c.count) || 0) + w);
+      maxConf.set(c.count, Math.max(maxConf.get(c.count) || 0, c.conf));
+    }
+
+    let bestVal = null;
+    let bestScore = -1;
+    for (const [val, sc] of scores.entries()) {
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestVal = val;
+      }
+    }
+    const conf = Math.min(0.99, maxConf.get(bestVal) || 0.5);
+    return { count: bestVal, conf: Math.round(conf * 1000) / 1000, uncertain: conf < 0.60 };
   }
 
-  function dedupeAnchors(anchors, tol = 18) {
-    const out = [];
-    for (const a of anchors) {
-      const cx = (a.bx1 + a.bx2) / 2;
-      const cy = (a.by1 + a.by2) / 2;
-      const existing = out.find((e) => {
-        const ecx = (e.bx1 + e.bx2) / 2;
-        const ecy = (e.by1 + e.by2) / 2;
-        return Math.abs(cx - ecx) < tol && Math.abs(cy - ecy) < tol;
-      });
-      if (!existing) {
-        out.push(a);
-      } else if ((a.conf || 0) > (existing.conf || 0)) {
-        Object.assign(existing, a);
-      }
+  async function readSlotWeight(worker, srcCanvas, box) {
+    const rx = Math.round(box.x);
+    const ry = Math.round(box.y + box.h * 0.66);
+    const rw = Math.max(8, Math.round(box.w * 0.82));
+    const rh = Math.max(8, Math.round(box.h * 0.34));
+
+    await worker.setParameters({
+      tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
+    });
+
+    for (const threshold of [140, 120]) {
+      const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, threshold);
+      const res = await worker.recognize(crop);
+      const text = (res?.data?.text || "").trim();
+      const wg = parseWeightGrams(text);
+      if (wg !== null) return wg;
     }
-    return out;
+    return null;
   }
 
   async function analyzeImage(file, onStatus) {
     const worker = await ensureWorker(onStatus);
     const img = await loadImageFromFile(file);
-    const origCanvas = buildPreprocessedCanvas(img, 1, "orig");
-    const W = origCanvas.width;
-    const H = origCanvas.height;
+    const srcCanvas = imageToCanvas(img);
 
-    const scale = Math.max(W, H) < 1000 ? 2.2 : 1.5;
+    const rawBoxes = detectSlotsFromCanvas(srcCanvas);
+    const multiSlot = rawBoxes.length > 1;
+    const boxes = multiSlot ? rawBoxes.filter((b) => !isSlotEmpty(srcCanvas, b)) : rawBoxes;
 
-    if (onStatus) onStatus("Распознавание слотов (проход 1/2)…");
-    const pass1Canvas = buildPreprocessedCanvas(img, scale, "inv_hard");
-    const res1 = await worker.recognize(pass1Canvas);
-
-    if (onStatus) onStatus("Уточнение чисел и веса (проход 2/2)…");
-    const pass2Canvas = buildPreprocessedCanvas(img, scale, "inv_soft");
-    const res2 = await worker.recognize(pass2Canvas);
-
-    const a1 = collectAnchors(res1?.data?.words || [], scale);
-    const a2 = collectAnchors(res2?.data?.words || [], scale);
-
-    const nxAnchors = dedupeAnchors([...a1.nxAnchors, ...a2.nxAnchors], 18);
-    const weightAnchors = dedupeAnchors([...a1.weightAnchors, ...a2.weightAnchors], 22);
-
-    // Fallback: if no Nx anchors found at all, treat whole image as 1 slot
-    if (!nxAnchors.length) {
-      const box = { x: 0, y: 0, w: W, h: H };
-      const cls = classifySlotFromCanvas(origCanvas, box);
-      const wg = weightAnchors.length ? Math.max(...weightAnchors.map((w) => w.grams)) : null;
-      const count = wg ? Math.max(1, Math.round(wg / WEIGHT_PER_GIFT_G)) : 1;
-      const reasons = wg
-        ? [`Число восстановлено по весу (${wg} г = ${count} шт.)`]
-        : ["Не удалось автоматически найти метки Nx — проверьте вручную"];
-
-      return {
-        engine: "browser-tesseract",
-        counts: {
-          huge: cls.category === "huge" ? count : 0,
-          large: cls.category === "large" ? count : 0,
-          other: cls.category === "other" ? count : 0,
-        },
-        total_gifts: count,
-        total_weight_grams: count * WEIGHT_PER_GIFT_G,
-        total_weight_kg: Math.round((count * WEIGHT_PER_GIFT_G) / 1000 * 1000) / 1000,
-        slots_detected: 1,
-        needs_review_count: 1,
-        slots: [
-          {
-            slot_index: 1,
-            bbox: [0, 0, W, H],
-            category: cls.category,
-            category_ru: CATEGORY_LABELS_RU[cls.category],
-            count,
-            weight_grams: count * WEIGHT_PER_GIFT_G,
-            ocr_confidence: 0,
-            classification_confidence: cls.conf,
-            needs_review: true,
-            review_reasons: reasons,
-            detected_weight_grams: wg,
-            thumbnail_data_url: makeThumbnail(origCanvas, box),
-          },
-        ],
-      };
-    }
-
-    // Sort reading order
-    nxAnchors.sort((a, b) => (Math.abs(a.by1 - b.by1) > 35 ? a.by1 - b.by1 : a.bx1 - b.bx1));
-
-    const usedWeights = new Set();
-    const estCell = Math.max(56, Math.round(Math.min(W, H) / 4));
     const totals = { huge: 0, large: 0, other: 0 };
     const slots = [];
 
-    for (const nx of nxAnchors) {
-      let bestWIdx = -1;
-      let bestDist = Infinity;
+    for (let i = 0; i < boxes.length; i++) {
+      const box = boxes[i];
+      if (onStatus) {
+        onStatus(`Распознавание слота ${i + 1} из ${boxes.length}…`);
+      }
 
-      for (let wi = 0; wi < weightAnchors.length; wi++) {
-        if (usedWeights.has(wi)) continue;
-        const wa = weightAnchors[wi];
-        if (wa.bx1 < nx.bx2 && wa.by2 > nx.by1) {
-          const dx = nx.bx2 - wa.bx1;
-          const dy = wa.by2 - nx.by1;
-          if (dx >= 20 && dx <= estCell * 3.5 && dy >= 20 && dy <= estCell * 3.5) {
-            const dist = dx + dy;
-            if (dist < bestDist) {
-              bestDist = dist;
-              bestWIdx = wi;
+      const ocr = await readSlotCount(worker, srcCanvas, box);
+      const detectedWeight = await readSlotWeight(worker, srcCanvas, box);
+      const cls = classifySlotFromCanvas(srcCanvas, box);
+
+      const reasons = [];
+      let finalCount = ocr.count;
+
+      if (detectedWeight !== null) {
+        const expected = Math.max(1, Math.round(detectedWeight / WEIGHT_PER_GIFT_G));
+        if (Math.abs(detectedWeight - expected * WEIGHT_PER_GIFT_G) <= 25) {
+          if (finalCount === null) {
+            finalCount = expected;
+            reasons.push(`Число восстановлено по весу (${detectedWeight} г = ${expected} шт.)`);
+          } else if (finalCount !== expected) {
+            if (String(expected).length > String(finalCount).length && String(expected).endsWith(String(finalCount))) {
+              finalCount = expected;
+            } else {
+              reasons.push(`Расхождение OCR (${finalCount}) и веса (${detectedWeight} г = ${expected} шт.)`);
             }
           }
         }
       }
 
-      let box;
-      let detectedWeight = null;
-      if (bestWIdx !== -1) {
-        usedWeights.add(bestWIdx);
-        const wa = weightAnchors[bestWIdx];
-        detectedWeight = wa.grams;
-        const padX = Math.max(6, Math.round((nx.bx2 - wa.bx1) * 0.06));
-        const padY = Math.max(6, Math.round((wa.by2 - nx.by1) * 0.07));
-        const x1 = Math.max(0, Math.round(wa.bx1 - padX));
-        const y1 = Math.max(0, Math.round(nx.by1 - padY));
-        const x2 = Math.min(W, Math.round(nx.bx2 + padX));
-        const y2 = Math.min(H, Math.round(wa.by2 + padY));
-        box = { x: x1, y: y1, w: Math.max(10, x2 - x1), h: Math.max(10, y2 - y1) };
-      } else {
-        const x2 = Math.min(W, Math.round(nx.bx2 + 8));
-        const y1 = Math.max(0, Math.round(nx.by1 - 8));
-        const x1 = Math.max(0, x2 - estCell);
-        const y2 = Math.min(H, y1 + estCell);
-        box = { x: x1, y: y1, w: Math.max(10, x2 - x1), h: Math.max(10, y2 - y1) };
+      if (finalCount === null) {
+        if (multiSlot && cls.conf < 0.35) continue;
+        finalCount = 1;
+        reasons.push("Количество не распознано — проверьте вручную");
+      } else if (ocr.uncertain && !reasons.length) {
+        reasons.push("Низкая уверенность OCR — проверьте число");
       }
 
-      let finalCount = nx.count;
-      const reasons = [];
-
-      if (detectedWeight !== null) {
-        const expected = Math.max(1, Math.round(detectedWeight / WEIGHT_PER_GIFT_G));
-        if (Math.abs(detectedWeight - expected * WEIGHT_PER_GIFT_G) <= 25 && finalCount !== expected) {
-          if (String(expected).length > String(finalCount).length && String(expected).endsWith(String(finalCount))) {
-            finalCount = expected;
-          } else {
-            reasons.push(`Расхождение OCR (${finalCount}) и веса (${detectedWeight} г = ${expected} шт.)`);
-          }
-        }
-      }
-
-      const cls = classifySlotFromCanvas(origCanvas, box);
       if (cls.uncertain) {
         reasons.push("Спорный тип подарка — проверьте категорию");
       }
@@ -451,12 +584,12 @@
         category_ru: CATEGORY_LABELS_RU[cls.category],
         count: finalCount,
         weight_grams: finalCount * WEIGHT_PER_GIFT_G,
-        ocr_confidence: Math.round((nx.conf || 0.7) * 1000) / 1000,
+        ocr_confidence: ocr.conf,
         classification_confidence: cls.conf,
         needs_review: reasons.length > 0,
         review_reasons: reasons,
         detected_weight_grams: detectedWeight,
-        thumbnail_data_url: makeThumbnail(origCanvas, box),
+        thumbnail_data_url: makeThumbnail(srcCanvas, box),
       });
     }
 
