@@ -379,10 +379,16 @@
     const imgData = ctx.getImageData(pad, pad, cw, ch);
     const data = imgData.data;
     for (let i = 0; i < data.length; i += 4) {
-      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       let v;
-      if (modeOrThreshold === "gray_inv") {
-        // Contrast-stretched inverted grayscale: preserves anti-aliased edges and bright text on mid-tone bags
+      if (modeOrThreshold === "white_iso") {
+        // Isolates pure white UI text while ignoring colored backgrounds (beige bag, red ribbon, yellow bow)
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        v = lum >= 160 && chroma <= 38 ? 0 : 255;
+      } else if (modeOrThreshold === "gray_inv") {
         const stretched = Math.max(0, Math.min(255, (lum - 70) * 1.45));
         v = Math.round(255 - stretched);
       } else {
@@ -507,11 +513,11 @@
     const candidates = [];
     for (const xFrac of xFracs) {
       const rx = Math.round(box.x + box.w * xFrac);
-      const ry = Math.round(box.y) + 2;
-      const rw = Math.max(8, Math.round(box.w * (1 - xFrac)) - 3);
-      const rh = Math.max(8, Math.round(box.h * yFrac) - 2);
+      const ry = Math.round(box.y) + 1;
+      const rw = Math.max(8, Math.round(box.w * (1 - xFrac)) - 1);
+      const rh = Math.max(8, Math.round(box.h * yFrac) - 1);
 
-      for (const [pass, crisp] of [["gray_inv", false], [190, false], [145, false], ["gray_inv", true]]) {
+      for (const [pass, crisp] of [["white_iso", false], ["gray_inv", false], [190, false], ["white_iso", true]]) {
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
@@ -560,8 +566,8 @@
     }
 
     const ry = Math.round(box.y + box.h * yStart);
-    const rh = Math.max(8, Math.round(box.h * (1 - yStart)) - 3);
-    const rx = Math.round(box.x) + 3;
+    const rh = Math.max(8, Math.round(box.h * (1 - yStart)) - 2);
+    const rx = Math.round(box.x) + 1;
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
@@ -570,8 +576,8 @@
 
     const weightScores = new Map();
     for (const wf of widthFracs) {
-      const rw = Math.max(8, Math.round(box.w * wf) - 3);
-      for (const [pass, crisp] of [["gray_inv", false], [175, false], [135, false], ["gray_inv", true]]) {
+      const rw = Math.max(8, Math.round(box.w * wf) - 1);
+      for (const [pass, crisp] of [["white_iso", false], ["gray_inv", false], [175, false], ["white_iso", true]]) {
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
