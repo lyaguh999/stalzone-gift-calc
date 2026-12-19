@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Калькулятор подарков Stalzone — Ивент «Ёлочка»</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="snow-canvas" aria-hidden="true"></canvas>
+
+  <div class="app-shell">
+    <header class="hero-header snow-capped">
+      <div class="snow-cap" aria-hidden="true"></div>
+      <div class="hero-content">
+        <div class="hero-badge">🎄 Stalzone • Ивент «Ёлочка»</div>
+        <h1>Калькулятор подарков</h1>
+        <p class="hero-subtitle">
+          Вставьте скриншот инвентаря через <kbd>Ctrl</kbd>+<kbd>V</kbd> или перетащите файл —
+          локальный OCR подсчитает подарки и сверит вес (1 шт. = 200 г).
+        </p>
+      </div>
+      <div class="backend-status-box">
+        <div id="backend-pill" class="status-pill status-checking">
+          <span class="status-dot"></span>
+          <span id="backend-status-text">Проверка OCR-сервера…</span>
+        </div>
+        <details class="api-settings">
+          <summary>Настройка сервера</summary>
+          <div class="api-settings-body">
+            <label for="api-base-input">Адрес бэкенда</label>
+            <div class="api-input-row">
+              <input id="api-base-input" type="url" placeholder="http://127.0.0.1:8000" />
+              <button id="api-save-btn" type="button" class="btn btn-secondary btn-sm">Проверить</button>
+            </div>
+            <p class="api-hint">
+              На GitHub Pages работает только ручной режим. Для авто-распознавания запустите
+              <code>start.bat</code> локально (<code>http://127.0.0.1:8000</code>) или укажите URL вашего сервера.
+            </p>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <main class="main-grid">
+      <!-- Левая колонка: Скриншот -->
+      <section class="card snow-capped upload-card">
+        <div class="snow-cap" aria-hidden="true"></div>
+        <div class="card-header">
+          <h2>1. Скриншот инвентаря</h2>
+          <button
+            id="clear-screenshot-btn"
+            type="button"
+            class="btn-icon-clear hidden"
+            title="Очистить скриншот и сбросить результаты"
+            aria-label="Очистить скриншот и сбросить результаты"
+          >✕</button>
+        </div>
+
+        <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Зона вставки или загрузки скриншота">
+          <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+
+          <div id="drop-placeholder" class="drop-placeholder">
+            <div class="drop-icon">🎁</div>
+            <p class="drop-title">Нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd>, чтобы вставить скриншот</p>
+            <p class="drop-sub">или перетащите изображение сюда</p>
+            <button id="pick-file-btn" type="button" class="btn btn-primary">Выбрать файл</button>
+          </div>
+
+          <div id="preview-container" class="preview-container hidden">
+            <img id="preview-img" alt="Предпросмотр скриншота инвентаря" />
+            <div id="analyze-overlay" class="analyze-overlay hidden">
+              <div class="spinner"></div>
+              <span>Распознавание слотов и чисел…</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="analysis-banner" class="analysis-banner hidden" role="status"></div>
+      </section>
+
+      <!-- Правая колонка: Цены, Количество, Итог -->
+      <section class="card snow-capped calc-card">
+        <div class="snow-cap" aria-hidden="true"></div>
+        <div class="card-header">
+          <h2>2. Цены и количество</h2>
+          <button id="reset-counts-btn" type="button" class="btn btn-ghost btn-sm" title="Обнулить количество">
+            Сбросить кол-во
+          </button>
+        </div>
+
+        <div class="calc-table">
+          <div class="calc-head">
+            <span>Категория</span>
+            <span>Цена за 1 шт.</span>
+            <span>Количество</span>
+            <span class="text-right">Сумма</span>
+          </div>
+
+          <!-- Огромные -->
+          <div class="calc-row" data-category="huge">
+            <div class="cat-label">
+              <span class="cat-dot cat-huge"></span>
+              <div>
+                <strong>Огромные</strong>
+                <small>Красные коробки</small>
+              </div>
+            </div>
+            <div class="field-wrap">
+              <input id="price-huge" type="number" min="0" step="any" placeholder="0" aria-label="Цена за Огромные" />
+            </div>
+            <div class="field-wrap">
+              <input id="qty-huge" type="number" min="0" step="1" value="0" aria-label="Количество Огромных" />
+            </div>
+            <div id="sub-huge" class="row-subtotal">0</div>
+          </div>
+
+          <!-- Большие -->
+          <div class="calc-row" data-category="large">
+            <div class="cat-label">
+              <span class="cat-dot cat-large"></span>
+              <div>
+                <strong>Большие</strong>
+                <small>Белые коробки</small>
+              </div>
+            </div>
+            <div class="field-wrap">
+              <input id="price-large" type="number" min="0" step="any" placeholder="0" aria-label="Цена за Большие" />
+            </div>
+            <div class="field-wrap">
+              <input id="qty-large" type="number" min="0" step="1" value="0" aria-label="Количество Больших" />
+            </div>
+            <div id="sub-large" class="row-subtotal">0</div>
+          </div>
+
+          <!-- Остальные -->
+          <div class="calc-row" data-category="other">
+            <div class="cat-label">
+              <span class="cat-dot cat-other"></span>
+              <div>
+                <strong>Остальные</strong>
+                <small>Средние, Маленькие, Обычные</small>
+              </div>
+            </div>
+            <div class="field-wrap">
+              <input id="price-other" type="number" min="0" step="any" placeholder="0" aria-label="Цена за Остальные" />
+            </div>
+            <div class="field-wrap">
+              <input id="qty-other" type="number" min="0" step="1" value="0" aria-label="Количество Остальных" />
+            </div>
+            <div id="sub-other" class="row-subtotal">0</div>
+          </div>
+        </div>
+
+        <!-- Итоговый блок -->
+        <div class="total-panel">
+          <div class="total-main">
+            <span class="total-label">Общая стоимость всех подарков</span>
+            <strong id="grand-total" class="total-value">0</strong>
+          </div>
+          <div class="total-meta">
+            <div class="meta-chip">
+              <span>Всего подарков:</span>
+              <strong id="total-gifts">0 шт.</strong>
+            </div>
+            <div class="meta-chip">
+              <span>Общий вес:</span>
+              <strong id="total-weight">0 г (0 кг)</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Детализация по слотам -->
+    <section id="slots-section" class="card snow-capped slots-section hidden">
+      <div class="snow-cap" aria-hidden="true"></div>
+      <div class="card-header">
+        <div>
+          <h2>3. Распознанные слоты</h2>
+          <p class="section-sub">
+            При необходимости скорректируйте категорию или количество в любом слоте — итог пересчитается автоматически.
+          </p>
+        </div>
+        <span id="review-badge" class="review-badge hidden"></span>
+      </div>
+      <div id="slots-grid" class="slots-grid"></div>
+    </section>
+
+    <footer class="app-footer">
+      <span>Локальный анализ без облачных API • 1 подарок = 200 г</span>
+      <span>•</span>
+      <span>Stalzone «Ёлочка»</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
