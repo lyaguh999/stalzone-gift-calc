@@ -443,7 +443,7 @@
 
   // Subtle UI click sound on buttons & toggles
   document.addEventListener("click", (e) => {
-    const target = e.target.closest("button, summary");
+    const target = e.target.closest("button, summary, .yt-banner");
     if (!target) return;
     if (target.id === "clear-screenshot-btn" || target.id === "reset-counts-btn") {
       playClickSound(480);

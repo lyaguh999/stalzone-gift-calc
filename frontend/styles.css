@@ -150,6 +150,97 @@ body {
   pointer-events: none;
 }
 
+/* Верхний баннер в стиле YouTube */
+.yt-banner {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: clamp(145px, 21vw, 225px);
+  text-decoration: none;
+  color: var(--text-main);
+  transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.yt-banner:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow: 0 26px 56px rgba(0, 0, 0, 0.8), 0 0 28px rgba(255, 255, 255, 0.1);
+}
+
+.yt-banner-media {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.yt-banner-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 44%;
+  display: block;
+  transition: transform 0.4s ease;
+}
+
+.yt-banner:hover .yt-banner-media img {
+  transform: scale(1.025);
+}
+
+.yt-banner-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(6, 7, 9, 0.9) 0%,
+    rgba(6, 7, 9, 0.56) 52%,
+    rgba(6, 7, 9, 0.72) 100%
+  ),
+  linear-gradient(
+    180deg,
+    rgba(6, 7, 9, 0.12) 0%,
+    rgba(6, 7, 9, 0.86) 100%
+  );
+}
+
+.yt-banner-content {
+  position: relative;
+  z-index: 2;
+  padding: 20px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.yt-banner-tag {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(6px);
+}
+
+.yt-banner-title {
+  margin: 0;
+  font-size: clamp(0.98rem, 1.8vw, 1.24rem);
+  font-weight: 600;
+  color: #f3f4f6;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
+}
+
+.yt-banner-title strong {
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #ffffff;
+}
+
 /* Header */
 .hero-header {
   padding: 24px 26px;
