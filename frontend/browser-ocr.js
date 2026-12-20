@@ -398,9 +398,9 @@
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       let v;
       if (modeOrThreshold === "white_iso") {
-        // Isolates white/anti-aliased UI text (lum >= 125) while ignoring colored bags/ribbons
+        // Isolates white/anti-aliased UI text (chroma <= 72 tolerates 4:2:0 JPEG color bleed from bags)
         const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-        v = lum >= 125 && chroma <= 42 ? 0 : 255;
+        v = lum >= 132 && chroma <= 72 ? 0 : 255;
       } else if (modeOrThreshold === "gray_inv") {
         const stretched = Math.max(0, Math.min(255, (lum - 70) * 1.45));
         v = Math.round(255 - stretched);
@@ -704,7 +704,7 @@
             reasons.push(`Число восстановлено по весу (${detectedWeight} г = ${expected} шт.)`);
           } else if (finalCount !== expected) {
             if (
-              ocr.conf < 0.60 ||
+              ocr.conf < 0.78 ||
               (String(expected).length > String(finalCount).length && String(expected).endsWith(String(finalCount)))
             ) {
               finalCount = expected;
