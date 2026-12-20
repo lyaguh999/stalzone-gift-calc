@@ -585,8 +585,8 @@
       yStart = 0.70;
       widthFracs = [0.55];
     } else if (box.w >= 100) {
-      yStart = 0.80;
-      widthFracs = [0.55];
+      yStart = 0.82;
+      widthFracs = [0.38, 0.55];
     }
 
     const ry = Math.round(box.y + box.h * yStart);
