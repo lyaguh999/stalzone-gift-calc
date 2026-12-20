@@ -441,9 +441,9 @@
     }
   }
 
-  // Subtle UI click sound on buttons, toggles & clan banner
+  // Subtle UI click sound on buttons & toggles
   document.addEventListener("click", (e) => {
-    const target = e.target.closest("button, summary, .clan-banner-btn");
+    const target = e.target.closest("button, summary");
     if (!target) return;
     if (target.id === "clear-screenshot-btn" || target.id === "reset-counts-btn") {
       playClickSound(480);
