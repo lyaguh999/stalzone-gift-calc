@@ -162,16 +162,16 @@
       lum[p] = Math.round(0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2]);
     }
 
-    // Find horizontal and vertical grid separator lines using relative dark valleys
-    // (works regardless of monitor gamma, brightness, or JPEG compression).
+    // Find horizontal and vertical grid separator lines using true 1-2px dark trenches
+    // (darker than BOTH sides, so object shadows never trigger false grid lines).
     const colValleyFrac = new Float32Array(W);
-    for (let x = 2; x < W - 2; x++) {
+    for (let x = 3; x < W - 3; x++) {
       let valleys = 0;
       for (let y = 0; y < H; y++) {
         const c = lum[y * W + x];
-        const left = lum[y * W + (x - 2)];
-        const right = lum[y * W + (x + 2)];
-        if (c < 45 && (c + 4 <= left || c + 4 <= right)) {
+        const left = lum[y * W + (x - 3)];
+        const right = lum[y * W + (x + 3)];
+        if (c < 34 && c + 3 <= left && c + 3 <= right) {
           valleys++;
         }
       }
@@ -179,13 +179,13 @@
     }
 
     const rowValleyFrac = new Float32Array(H);
-    for (let y = 2; y < H - 2; y++) {
+    for (let y = 3; y < H - 3; y++) {
       let valleys = 0;
       for (let x = 0; x < W; x++) {
         const c = lum[y * W + x];
-        const top = lum[(y - 2) * W + x];
-        const bot = lum[(y + 2) * W + x];
-        if (c < 45 && (c + 4 <= top || c + 4 <= bot)) {
+        const top = lum[(y - 3) * W + x];
+        const bot = lum[(y + 3) * W + x];
+        if (c < 34 && c + 3 <= top && c + 3 <= bot) {
           valleys++;
         }
       }
@@ -281,9 +281,9 @@
         }
         const leftL = lum[y * W + Math.max(0, bx - 4)];
         const rightL = lum[y * W + Math.min(W - 1, bx + 4)];
-        if (minL < 45 && (minL + 3 <= leftL || minL + 3 <= rightL)) borderPx++;
+        if (minL < 34 && minL + 2 <= leftL && minL + 2 <= rightL) borderPx++;
       }
-      return borderPx / len >= 0.58;
+      return borderPx / len >= 0.65;
     }
 
     function hasHorizontalBorder(c, r) {
@@ -302,9 +302,9 @@
         }
         const topL = lum[Math.max(0, by - 4) * W + x];
         const botL = lum[Math.min(H - 1, by + 4) * W + x];
-        if (minL < 45 && (minL + 3 <= topL || minL + 3 <= botL)) borderPx++;
+        if (minL < 34 && minL + 2 <= topL && minL + 2 <= botL) borderPx++;
       }
-      return borderPx / len >= 0.58;
+      return borderPx / len >= 0.65;
     }
 
     // Flood-fill / merge connected cells without internal borders into slots (max 2x2)
