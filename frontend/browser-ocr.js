@@ -552,14 +552,16 @@
       if (candidates.some((c) => c.hasX && c.conf >= 0.88)) break;
     }
 
-    if (!candidates.length) return { count: null, conf: 0, uncertain: true, isNonGift: sawPercent };
+    if (!candidates.length) return { count: null, hasX: false, conf: 0, uncertain: true, isNonGift: sawPercent };
 
     const scores = new Map();
     const maxConf = new Map();
+    const hasXByVal = new Map();
     for (const c of candidates) {
       const w = (c.hasX ? 1.6 : 0.7) * Math.max(c.conf, 0.2);
       scores.set(c.count, (scores.get(c.count) || 0) + w);
       maxConf.set(c.count, Math.max(maxConf.get(c.count) || 0, c.conf));
+      if (c.hasX) hasXByVal.set(c.count, true);
     }
 
     let bestVal = null;
@@ -571,7 +573,8 @@
       }
     }
     const conf = Math.min(0.99, maxConf.get(bestVal) || 0.5);
-    return { count: bestVal, conf: Math.round(conf * 1000) / 1000, uncertain: conf < 0.60 };
+    const hasX = Boolean(hasXByVal.get(bestVal));
+    return { count: bestVal, hasX, conf: Math.round(conf * 1000) / 1000, uncertain: conf < 0.60, isNonGift: sawPercent && !hasX };
   }
 
   async function readSlotWeight(worker, srcCanvas, box, hintCount = null) {
@@ -660,14 +663,14 @@
         }
       }
 
-      if (multiSlot && ocr.count === null && detectedWeight === null) {
+      if (multiSlot && !ocr.hasX && (detectedWeight === null || detectedWeight < 400)) {
         continue;
       }
 
       const cls = classifySlotFromCanvas(srcCanvas, box);
 
       const reasons = [];
-      let finalCount = ocr.count;
+      let finalCount = ocr.hasX ? ocr.count : null;
 
       if (detectedWeight !== null) {
         const expected = Math.max(1, Math.round(detectedWeight / WEIGHT_PER_GIFT_G));
