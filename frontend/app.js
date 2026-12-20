@@ -443,7 +443,7 @@
 
   // Subtle UI click sound on buttons, toggles & clan banner
   document.addEventListener("click", (e) => {
-    const target = e.target.closest("button, summary, .clan-banner");
+    const target = e.target.closest("button, summary, .clan-banner-btn");
     if (!target) return;
     if (target.id === "clear-screenshot-btn" || target.id === "reset-counts-btn") {
       playClickSound(480);
