@@ -327,6 +327,7 @@ class GiftScreenshotAnalyzer:
 
         candidates: List[OCRCandidate] = []
         raw_texts: List[str] = []
+        saw_percent = False
 
         for roi_name, roi in (("primary", roi_primary), ("wide", roi_wide)):
             if roi.size == 0:
@@ -334,6 +335,9 @@ class GiftScreenshotAnalyzer:
             for pass_name, proc_img in self._build_count_passes(roi):
                 for text, score in self._run_ocr_texts(proc_img):
                     raw_texts.append(f"{roi_name}/{pass_name}:{text}({score:.2f})")
+                    if "%" in text:
+                        saw_percent = True
+                        continue
                     parsed = _parse_count_token(text)
                     if parsed is not None:
                         val, has_x = parsed
@@ -652,6 +656,8 @@ class GiftScreenshotAnalyzer:
                 continue
 
             ocr_count, ocr_conf, raw_texts, detected_weight, ocr_uncertain = self._read_slot_count(slot_bgr)
+            if any("%" in t for t in raw_texts) and ocr_count is None:
+                continue
             cat, subtype, cls_conf, cls_uncertain = self._classify_slot_gift(slot_bgr)
 
             review_reasons: List[str] = []
@@ -681,7 +687,10 @@ class GiftScreenshotAnalyzer:
             # Weight cross-check (1 gift = 200 g)
             if detected_weight is not None:
                 weight_expected = max(1, round(detected_weight / WEIGHT_PER_GIFT_GRAMS))
-                if abs(detected_weight - weight_expected * WEIGHT_PER_GIFT_GRAMS) <= 25:
+                if abs(detected_weight - weight_expected * WEIGHT_PER_GIFT_GRAMS) > 25:
+                    if multi_slot_mode:
+                        continue
+                else:
                     if final_count is None:
                         final_count = weight_expected
                         review_reasons.append(

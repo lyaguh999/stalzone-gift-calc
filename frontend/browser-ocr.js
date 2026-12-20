@@ -520,10 +520,11 @@
 
     await worker.setParameters({
       tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_LINE,
-      tessedit_char_whitelist: "0123456789xX×",
+      tessedit_char_whitelist: "0123456789xX×%",
     });
 
     const candidates = [];
+    let sawPercent = false;
     for (const xFrac of xFracs) {
       const rx = Math.round(box.x + box.w * xFrac);
       const ry = Math.round(box.y) + 1;
@@ -534,6 +535,10 @@
         const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
         const res = await worker.recognize(crop);
         const text = (res?.data?.text || "").trim();
+        if (text.includes("%")) {
+          sawPercent = true;
+          continue;
+        }
         const conf = (res?.data?.confidence || 0) / 100;
         const parsed = parseCountToken(text);
         if (parsed) {
@@ -541,10 +546,13 @@
           if (parsed.hasX && conf >= 0.88) break;
         }
       }
+      if (sawPercent && !candidates.some((c) => c.hasX)) {
+        return { count: null, conf: 0, uncertain: false, isNonGift: true };
+      }
       if (candidates.some((c) => c.hasX && c.conf >= 0.88)) break;
     }
 
-    if (!candidates.length) return { count: null, conf: 0, uncertain: true };
+    if (!candidates.length) return { count: null, conf: 0, uncertain: true, isNonGift: sawPercent };
 
     const scores = new Map();
     const maxConf = new Map();
@@ -641,7 +649,21 @@
       }
 
       const ocr = await readSlotCount(worker, srcCanvas, box);
+      if (ocr.isNonGift) continue;
+
       const detectedWeight = await readSlotWeight(worker, srcCanvas, box, ocr.count);
+      // Skip non-gift items whose weight is not a multiple of 200 g (e.g. 300 g, 500 g artifacts)
+      if (detectedWeight !== null) {
+        const expectedCheck = Math.max(1, Math.round(detectedWeight / WEIGHT_PER_GIFT_G));
+        if (Math.abs(detectedWeight - expectedCheck * WEIGHT_PER_GIFT_G) > 25) {
+          continue;
+        }
+      }
+
+      if (multiSlot && ocr.count === null && detectedWeight === null) {
+        continue;
+      }
+
       const cls = classifySlotFromCanvas(srcCanvas, box);
 
       const reasons = [];
