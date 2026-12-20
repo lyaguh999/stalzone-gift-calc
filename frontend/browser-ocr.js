@@ -162,24 +162,34 @@
       lum[p] = Math.round(0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2]);
     }
 
-    // Find horizontal and vertical dark/bright grid separator lines.
-    // In Stalzone, grid separators are very dark (lum < 18) or light gray lines spanning significant length.
-    const colDarkFrac = new Float32Array(W);
-    for (let x = 0; x < W; x++) {
-      let dark = 0;
+    // Find horizontal and vertical grid separator lines using relative dark valleys
+    // (works regardless of monitor gamma, brightness, or JPEG compression).
+    const colValleyFrac = new Float32Array(W);
+    for (let x = 2; x < W - 2; x++) {
+      let valleys = 0;
       for (let y = 0; y < H; y++) {
-        if (lum[y * W + x] < 20) dark++;
+        const c = lum[y * W + x];
+        const left = lum[y * W + (x - 2)];
+        const right = lum[y * W + (x + 2)];
+        if (c < 45 && (c + 4 <= left || c + 4 <= right)) {
+          valleys++;
+        }
       }
-      colDarkFrac[x] = dark / H;
+      colValleyFrac[x] = valleys / H;
     }
 
-    const rowDarkFrac = new Float32Array(H);
-    for (let y = 0; y < H; y++) {
-      let dark = 0;
+    const rowValleyFrac = new Float32Array(H);
+    for (let y = 2; y < H - 2; y++) {
+      let valleys = 0;
       for (let x = 0; x < W; x++) {
-        if (lum[y * W + x] < 20) dark++;
+        const c = lum[y * W + x];
+        const top = lum[(y - 2) * W + x];
+        const bot = lum[(y + 2) * W + x];
+        if (c < 45 && (c + 4 <= top || c + 4 <= bot)) {
+          valleys++;
+        }
       }
-      rowDarkFrac[y] = dark / W;
+      rowValleyFrac[y] = valleys / W;
     }
 
     function pickPeaks(fracArr, minFrac, minGap) {
@@ -190,7 +200,7 @@
           let bestIdx = i;
           let bestVal = fracArr[i];
           let j = i + 1;
-          while (j < fracArr.length && fracArr[j] >= minFrac * 0.8) {
+          while (j < fracArr.length && fracArr[j] >= minFrac * 0.75) {
             if (fracArr[j] > bestVal) {
               bestVal = fracArr[j];
               bestIdx = j;
@@ -209,8 +219,8 @@
     }
 
     const minCell = Math.max(36, Math.round(Math.min(W, H) * 0.08));
-    const xLines = pickPeaks(colDarkFrac, 0.25, minCell);
-    const yLines = pickPeaks(rowDarkFrac, 0.25, minCell);
+    const xLines = pickPeaks(colValleyFrac, 0.22, minCell);
+    const yLines = pickPeaks(rowValleyFrac, 0.22, minCell);
 
     // Filter to regular grid spacing and ensure edge cells up to 0 and W/H are included
     function normalizeGridLines(lines, limit) {
@@ -263,16 +273,17 @@
       let borderPx = 0;
       const len = y2 - y1;
       for (let y = y1; y < y2; y++) {
-        // Check 3px band around bx for dark separator (< 22)
         let minL = 255;
         for (let dx = -1; dx <= 1; dx++) {
           const xx = Math.min(W - 1, Math.max(0, bx + dx));
           const v = lum[y * W + xx];
           if (v < minL) minL = v;
         }
-        if (minL < 28) borderPx++;
+        const leftL = lum[y * W + Math.max(0, bx - 4)];
+        const rightL = lum[y * W + Math.min(W - 1, bx + 4)];
+        if (minL < 45 && (minL + 3 <= leftL || minL + 3 <= rightL)) borderPx++;
       }
-      return borderPx / len >= 0.65;
+      return borderPx / len >= 0.58;
     }
 
     function hasHorizontalBorder(c, r) {
@@ -289,9 +300,11 @@
           const v = lum[yy * W + x];
           if (v < minL) minL = v;
         }
-        if (minL < 28) borderPx++;
+        const topL = lum[Math.max(0, by - 4) * W + x];
+        const botL = lum[Math.min(H - 1, by + 4) * W + x];
+        if (minL < 45 && (minL + 3 <= topL || minL + 3 <= botL)) borderPx++;
       }
-      return borderPx / len >= 0.65;
+      return borderPx / len >= 0.58;
     }
 
     // Flood-fill / merge connected cells without internal borders into slots (max 2x2)
