@@ -47,6 +47,62 @@
   let currentPreviewUrl = null;
   let detectedSlots = [];
   let backendOnline = false;
+  let audioCtx = null;
+
+  function getAudioCtx() {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playClickSound(freq = 640) {
+    try {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.65, now + 0.045);
+      gain.gain.setValueAtTime(0.045, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.055);
+    } catch {
+      // ignore audio errors
+    }
+  }
+
+  function playDoneSound() {
+    try {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      [520, 680].forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        const t = now + idx * 0.065;
+        osc.frequency.setValueAtTime(f, t);
+        gain.gain.setValueAtTime(0.032, t);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.12);
+      });
+    } catch {
+      // ignore
+    }
+  }
 
   function getDefaultApiBase() {
     const saved = localStorage.getItem(STORAGE_API_KEY);
@@ -377,12 +433,24 @@
       }
 
       applyAnalysisResult(data);
+      playDoneSound();
     } catch (err) {
       showBanner(err?.message || "Не удалось распознать скриншот.", "error");
     } finally {
       els.analyzeOverlay.classList.add("hidden");
     }
   }
+
+  // Subtle UI click sound on buttons & toggles
+  document.addEventListener("click", (e) => {
+    const target = e.target.closest("button, summary");
+    if (!target) return;
+    if (target.id === "clear-screenshot-btn" || target.id === "reset-counts-btn") {
+      playClickSound(480);
+    } else {
+      playClickSound(640);
+    }
+  });
 
   // Global Ctrl+V paste support
   document.addEventListener("paste", (event) => {

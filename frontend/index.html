@@ -7,23 +7,30 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- Затемнённая абстрактная анимация фона в блюре -->
+  <div class="bg-abstract" aria-hidden="true">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+    <div class="bg-dimmer"></div>
+  </div>
   <canvas id="snow-canvas" aria-hidden="true"></canvas>
 
   <div class="app-shell">
     <header class="hero-header snow-capped">
       <div class="snow-cap" aria-hidden="true"></div>
       <div class="hero-content">
-        <div class="hero-badge">🎄 Stalzone • Ивент «Ёлочка»</div>
+        <div class="hero-badge">Stalzone • Ивент «Ёлочка»</div>
         <h1>Калькулятор подарков</h1>
         <p class="hero-subtitle">
           Вставьте скриншот инвентаря через <kbd>Ctrl</kbd>+<kbd>V</kbd> или перетащите файл —
-          локальный OCR подсчитает подарки и сверит вес (1 шт. = 200 г).
+          OCR подсчитает подарки и сверит вес (1 шт. = 200 г).
         </p>
       </div>
       <div class="backend-status-box">
         <div id="backend-pill" class="status-pill status-checking">
           <span class="status-dot"></span>
-          <span id="backend-status-text">Проверка OCR-сервера…</span>
+          <span id="backend-status-text">Проверка OCR-движка…</span>
         </div>
         <details class="api-settings">
           <summary>Настройка сервера</summary>
@@ -34,8 +41,8 @@
               <button id="api-save-btn" type="button" class="btn btn-secondary btn-sm">Проверить</button>
             </div>
             <p class="api-hint">
-              По умолчанию распознавание работает прямо в браузере (Tesseract.js) у всех пользователей без сервера.
-              При желании можно подключить локальный <code>start.bat</code> (<code>http://127.0.0.1:8000</code>) для ещё более точного анализа.
+              По умолчанию распознавание работает прямо в браузере у всех пользователей без сервера.
+              При желании можно подключить локальный <code>start.bat</code> (<code>http://127.0.0.1:8000</code>).
             </p>
           </div>
         </details>
@@ -43,47 +50,68 @@
     </header>
 
     <main class="main-grid">
-      <!-- Левая колонка: Скриншот -->
-      <section class="card snow-capped upload-card">
-        <div class="snow-cap" aria-hidden="true"></div>
-        <div class="card-header">
-          <h2>1. Скриншот инвентаря</h2>
-          <button
-            id="clear-screenshot-btn"
-            type="button"
-            class="btn-icon-clear hidden"
-            title="Очистить скриншот и сбросить результаты"
-            aria-label="Очистить скриншот и сбросить результаты"
-          >✕</button>
-        </div>
-
-        <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Зона вставки или загрузки скриншота">
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
-
-          <div id="drop-placeholder" class="drop-placeholder">
-            <div class="drop-icon">🎁</div>
-            <p class="drop-title">Нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd>, чтобы вставить скриншот</p>
-            <p class="drop-sub">или перетащите изображение сюда</p>
-            <button id="pick-file-btn" type="button" class="btn btn-primary">Выбрать файл</button>
+      <!-- Левая колонка: Скриншот и Распознанные слоты -->
+      <div class="left-column">
+        <section class="card snow-capped upload-card">
+          <div class="snow-cap" aria-hidden="true"></div>
+          <div class="card-header">
+            <h2>Скриншот инвентаря</h2>
+            <button
+              id="clear-screenshot-btn"
+              type="button"
+              class="btn-icon-clear hidden"
+              title="Очистить скриншот и сбросить результаты"
+              aria-label="Очистить скриншот и сбросить результаты"
+            >✕</button>
           </div>
 
-          <div id="preview-container" class="preview-container hidden">
-            <img id="preview-img" alt="Предпросмотр скриншота инвентаря" />
-            <div id="analyze-overlay" class="analyze-overlay hidden">
-              <div class="spinner"></div>
-              <span id="analyze-status-text">Распознавание слотов и чисел…</span>
+          <div class="tip-banner">
+            Совет: скриншотьте только область с подарками (отдельно от артефактов, брони и других вещей), чтобы в подсчёт не попадали лишние предметы.
+          </div>
+
+          <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Зона вставки или загрузки скриншота">
+            <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+
+            <div id="drop-placeholder" class="drop-placeholder">
+              <div class="drop-icon">🎁</div>
+              <p class="drop-title">Нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd>, чтобы вставить скриншот</p>
+              <p class="drop-sub">или перетащите изображение сюда</p>
+              <button id="pick-file-btn" type="button" class="btn btn-primary">Выбрать файл</button>
+            </div>
+
+            <div id="preview-container" class="preview-container hidden">
+              <img id="preview-img" alt="Предпросмотр скриншота инвентаря" />
+              <div id="analyze-overlay" class="analyze-overlay hidden">
+                <div class="spinner"></div>
+                <span id="analyze-status-text">Распознавание слотов и чисел…</span>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div id="analysis-banner" class="analysis-banner hidden" role="status"></div>
-      </section>
+          <div id="analysis-banner" class="analysis-banner hidden" role="status"></div>
+        </section>
+
+        <!-- Распознанные слоты (слева) -->
+        <section id="slots-section" class="card snow-capped slots-section hidden">
+          <div class="snow-cap" aria-hidden="true"></div>
+          <div class="card-header">
+            <div>
+              <h2>Распознанные слоты</h2>
+              <p class="section-sub">
+                Скорректируйте категорию или количество в любом слоте — итог пересчитается автоматически.
+              </p>
+            </div>
+            <span id="review-badge" class="review-badge hidden"></span>
+          </div>
+          <div id="slots-grid" class="slots-grid"></div>
+        </section>
+      </div>
 
       <!-- Правая колонка: Цены, Количество, Итог -->
       <section class="card snow-capped calc-card">
         <div class="snow-cap" aria-hidden="true"></div>
         <div class="card-header">
-          <h2>2. Цены и количество</h2>
+          <h2>Цены и количество</h2>
           <button id="reset-counts-btn" type="button" class="btn btn-ghost btn-sm" title="Обнулить количество">
             Сбросить кол-во
           </button>
@@ -171,21 +199,6 @@
         </div>
       </section>
     </main>
-
-    <!-- Детализация по слотам -->
-    <section id="slots-section" class="card snow-capped slots-section hidden">
-      <div class="snow-cap" aria-hidden="true"></div>
-      <div class="card-header">
-        <div>
-          <h2>3. Распознанные слоты</h2>
-          <p class="section-sub">
-            При необходимости скорректируйте категорию или количество в любом слоте — итог пересчитается автоматически.
-          </p>
-        </div>
-        <span id="review-badge" class="review-badge hidden"></span>
-      </div>
-      <div id="slots-grid" class="slots-grid"></div>
-    </section>
 
     <footer class="app-footer">
       <span>Локальный анализ без облачных API • 1 подарок = 200 г</span>
