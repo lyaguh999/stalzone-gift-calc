@@ -374,8 +374,8 @@
   }
 
   function makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, modeOrThreshold, crisp = false) {
-    const scale = Math.max(rw, rh) < 140 ? 4.0 : 2.8;
-    const pad = 18;
+    const scale = rw < 65 ? 5.0 : Math.max(rw, rh) < 140 ? 4.0 : 2.8;
+    const pad = 20;
     const cw = Math.max(1, Math.round(rw * scale));
     const ch = Math.max(1, Math.round(rh * scale));
 
@@ -547,9 +547,33 @@
         }
       }
       if (sawPercent && !candidates.some((c) => c.hasX)) {
-        return { count: null, conf: 0, uncertain: false, isNonGift: true };
+        return { count: null, hasX: false, conf: 0, uncertain: false, isNonGift: true };
       }
       if (candidates.some((c) => c.hasX && c.conf >= 0.88)) break;
+    }
+
+    // Fallback for tiny 1x1 slots: retry with PSM.SINGLE_WORD on 5x crisp white_iso
+    if (!candidates.some((c) => c.hasX) && box.w < 100 && !sawPercent) {
+      await worker.setParameters({
+        tessedit_pageseg_mode: window.Tesseract.PSM.SINGLE_WORD,
+        tessedit_char_whitelist: "0123456789xX×%",
+      });
+      const rx = Math.round(box.x + box.w * 0.44);
+      const ry = Math.round(box.y) + 1;
+      const rw = Math.max(8, Math.round(box.w * 0.56) - 1);
+      const rh = Math.max(8, Math.round(box.h * 0.28) - 1);
+      for (const [pass, crisp] of [["white_iso", true], ["gray_inv", true]]) {
+        const crop = makeUpscaledTextCrop(srcCanvas, rx, ry, rw, rh, pass, crisp);
+        const res = await worker.recognize(crop);
+        const text = (res?.data?.text || "").trim();
+        if (text.includes("%")) {
+          sawPercent = true;
+          continue;
+        }
+        const conf = (res?.data?.confidence || 0) / 100;
+        const parsed = parseCountToken(text);
+        if (parsed) candidates.push({ ...parsed, conf });
+      }
     }
 
     if (!candidates.length) return { count: null, hasX: false, conf: 0, uncertain: true, isNonGift: sawPercent };
@@ -580,7 +604,7 @@
   async function readSlotWeight(worker, srcCanvas, box, hintCount = null) {
     const aspect = box.w / Math.max(1, box.h);
     let yStart = 0.68;
-    let widthFracs = [0.64, 0.74, 0.84];
+    let widthFracs = [0.58, 0.68, 0.78];
     if (aspect >= 1.35) {
       yStart = 0.70;
       widthFracs = [0.55];
